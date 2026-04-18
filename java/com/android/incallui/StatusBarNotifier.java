@@ -351,11 +351,13 @@ public class StatusBarNotifier
         break;
       case NOTIFICATION_INCOMING_CALL_QUIET:
         builder.setChannelId(NotificationChannelId.ONGOING_CALL);
+        builder.setCategory(Notification.CATEGORY_CALL);
         break;
       case NOTIFICATION_IN_CALL:
         publicBuilder.setColorized(true);
         builder.setChannelId(NotificationChannelId.ONGOING_CALL);
         builder.setRequestPromotedOngoing(true);
+        builder.setCategory(Notification.CATEGORY_CALL);
         break;
       default:
         break;
