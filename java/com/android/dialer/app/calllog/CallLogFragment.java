@@ -21,6 +21,7 @@ import static android.Manifest.permission.READ_CALL_LOG;
 
 import android.app.Activity;
 import android.app.KeyguardManager;
+import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -37,6 +38,7 @@ import android.os.Message;
 import android.provider.CallLog;
 import android.provider.CallLog.Calls;
 import android.provider.ContactsContract;
+import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.View.OnClickListener;
@@ -73,7 +75,6 @@ import com.android.dialer.database.CallLogQueryHandler.Listener;
 import com.android.dialer.location.GeoUtil;
 import com.android.dialer.oem.CequintCallerIdManager;
 import com.android.dialer.phonenumbercache.ContactInfoHelper;
-import com.android.dialer.theme.base.Theme;
 import com.android.dialer.theme.base.ThemeComponent;
 import com.android.dialer.util.PermissionsUtil;
 import com.android.dialer.widget.EmptyContentView;
@@ -303,25 +304,11 @@ public class CallLogFragment extends Fragment
     return view;
   }
 
-  private String concatCallIds(long[] callIds) {
-      if (callIds == null || callIds.length == 0) {
-        return null;
-      }
-
-      StringBuilder str = new StringBuilder();
-      for (long callId : callIds) {
-        if (str.length() != 0) {
-          str.append(",");
-        }
-        str.append(callId);
-      }
-
-      return str.toString();
-    }
-
   protected void setupView(View view) {
     recyclerView = (RecyclerView) view.findViewById(R.id.recycler_view);
-    SimpleCallback simpleCallback = new SimpleCallback(50, ItemTouchHelper.LEFT | ItemTouchHelper.RIGHT) {
+    SimpleCallback simpleCallback = new SimpleCallback(0, ItemTouchHelper.LEFT | ItemTouchHelper.RIGHT) {
+        private Drawable deleteIcon;
+        private Drawable messageIcon;
 
         @Override
         public boolean onMove(RecyclerView recyclerView, RecyclerView.ViewHolder viewHolder, RecyclerView.ViewHolder target) {
@@ -329,43 +316,70 @@ public class CallLogFragment extends Fragment
         }
 
         @Override
-        public void onSwiped(RecyclerView.ViewHolder holder, int direction) {
-            if (holder instanceof CallLogListItemViewHolder){
-                CallLogListItemViewHolder viewHolder = ((CallLogListItemViewHolder)holder);
-                if (direction == ItemTouchHelper.LEFT){
-                    getContext().startActivity(new Intent(Intent.ACTION_VIEW, Uri.fromParts("sms",viewHolder.number, null)));
-                    adapter.notifyItemChanged(holder.getAdapterPosition());
-                } else {
-                    //TODO: Make it thread safe
-                    getContext()
-                        .getContentResolver()
-                        .delete(
-                            CallLog.Calls.CONTENT_URI,
-                            CallLog.Calls._ID + " IN (" + concatCallIds(viewHolder.callIds) + ")" /* where */,
-                            null /* selectionArgs */);
-                }
+        public int getSwipeDirs(RecyclerView recyclerView, RecyclerView.ViewHolder holder) {
+            if (!(holder instanceof CallLogListItemViewHolder)) {
+                return 0;
             }
+            CallLogListItemViewHolder viewHolder = (CallLogListItemViewHolder) holder;
+            int dirs = 0;
+            if (!TextUtils.isEmpty(viewHolder.number)) {
+                dirs |= ItemTouchHelper.LEFT;
+            }
+            if (viewHolder.callIds != null && viewHolder.callIds.length > 0) {
+                dirs |= ItemTouchHelper.RIGHT;
+            }
+            return dirs;
+        }
+
+        @Override
+        public void onSwiped(RecyclerView.ViewHolder holder, int direction) {
+            if (!(holder instanceof CallLogListItemViewHolder)) {
+                return;
+            }
+            CallLogListItemViewHolder viewHolder = (CallLogListItemViewHolder) holder;
+            if (direction == ItemTouchHelper.LEFT) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW,
+                            Uri.fromParts("sms", viewHolder.number, null)));
+                } catch (ActivityNotFoundException e) {
+                    LogUtil.e("CallLogFragment.onSwiped", "no activity to send sms", e);
+                }
+                adapter.notifyItemChanged(holder.getAdapterPosition());
+            } else {
+                viewHolder.deleteCall();
+            }
+        }
+
+        private Drawable getIcon(boolean delete) {
+            if (deleteIcon == null) {
+                int color = ThemeComponent.get(getContext()).theme().getColorIcon();
+                deleteIcon = AppCompatResources.getDrawable(
+                        requireContext(), R.drawable.quantum_ic_delete_vd_theme_24).mutate();
+                deleteIcon.setColorFilter(color, PorterDuff.Mode.MULTIPLY);
+                messageIcon = AppCompatResources.getDrawable(
+                        requireContext(), R.drawable.quantum_ic_message_vd_theme_24).mutate();
+                messageIcon.setColorFilter(color, PorterDuff.Mode.MULTIPLY);
+            }
+            return delete ? deleteIcon : messageIcon;
         }
 
         @Override
         public void onChildDraw(Canvas canvas, RecyclerView recyclerView, RecyclerView.ViewHolder viewHolder, float dX, float dY, int actionState, boolean isCurrentlyActive) {
-            if (actionState == ItemTouchHelper.ACTION_STATE_SWIPE) {
-                boolean isTowardsRight = dX > 0;
-                Drawable icon =  getResources().getDrawable(isTowardsRight ? R.drawable.quantum_ic_delete_vd_theme_24 : R.drawable.quantum_ic_message_vd_theme_24);
+            if (actionState == ItemTouchHelper.ACTION_STATE_SWIPE && dX != 0) {
+                View itemView = viewHolder.itemView;
+                Drawable icon = getIcon(dX > 0);
                 int iconHorizontalMargin = 20;
-                int halfIconSize = icon.getIntrinsicHeight() / 2;
-                int top = viewHolder.itemView.getTop() + ((viewHolder.itemView.getBottom() - viewHolder.itemView.getTop()) / 2 - halfIconSize);
-                icon = icon.mutate();
-                Theme theme = ThemeComponent.get(getContext()).theme();
-                icon.setColorFilter(theme.getColorIcon(), PorterDuff.Mode.MULTIPLY);
+                int iconWidth = icon.getIntrinsicWidth();
+                int iconHeight = icon.getIntrinsicHeight();
+                int top = itemView.getTop() + (itemView.getHeight() - iconHeight) / 2;
                 if (dX > 0) { // Right swipe
-                    canvas.clipRect(viewHolder.itemView.getLeft(), viewHolder.itemView.getTop(), viewHolder.itemView.getLeft() + (int) dX, viewHolder.itemView.getBottom());
-                    icon.setBounds(viewHolder.itemView.getLeft() + iconHorizontalMargin, top, viewHolder.itemView.getLeft() + iconHorizontalMargin + icon.getIntrinsicWidth(), top + icon.getIntrinsicHeight()
-                    );
-                } else if (dX < 0) { // Left swipe
-                    canvas.clipRect(viewHolder.itemView.getRight() + (int) dX, viewHolder.itemView.getTop(), viewHolder.itemView.getRight(), viewHolder.itemView.getBottom());
-                    int imgLeft = viewHolder.itemView.getRight() - iconHorizontalMargin - halfIconSize * 2;
-                    icon.setBounds(imgLeft, top, viewHolder.itemView.getRight() - iconHorizontalMargin, top + icon.getIntrinsicHeight());
+                    canvas.clipRect(itemView.getLeft(), itemView.getTop(), itemView.getLeft() + (int) dX, itemView.getBottom());
+                    int left = itemView.getLeft() + iconHorizontalMargin;
+                    icon.setBounds(left, top, left + iconWidth, top + iconHeight);
+                } else { // Left swipe
+                    canvas.clipRect(itemView.getRight() + (int) dX, itemView.getTop(), itemView.getRight(), itemView.getBottom());
+                    int right = itemView.getRight() - iconHorizontalMargin;
+                    icon.setBounds(right - iconWidth, top, right, top + iconHeight);
                 }
                 icon.draw(canvas);
             }
