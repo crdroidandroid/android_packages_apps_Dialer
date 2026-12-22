@@ -70,6 +70,7 @@ public class CallRecorder implements CallList.Listener {
   private boolean initialized = false;
   private ICallRecorderService service = null;
   private Pair<String, Long> pendingRecordLaunch = null;
+  private String autostartedCallId = null;
 
   private final HashSet<RecordingProgressListener> progressListeners = new HashSet<>();
   private final Handler handler = new Handler(Looper.getMainLooper());
@@ -136,6 +137,8 @@ public class CallRecorder implements CallList.Listener {
     if (initialized) {
       context.unbindService(connection);
       service = null;
+      pendingRecordLaunch = null;
+      autostartedCallId = null;
       initialized = false;
     }
   }
@@ -237,9 +240,7 @@ public class CallRecorder implements CallList.Listener {
     if (!initialized && activeCall != null) {
       // we'll come here if this is the first active call
       initialize();
-      if (isCallRecordAutostart()) {
-        startRecording(activeCall.getNumber(), activeCall.getCreationTimeMillis());
-      }
+      maybeAutostartRecording(activeCall);
     } else {
       String activePhoneNumber = getActiveRecordingPhoneNumber();
       if (activeCall != null) {
@@ -248,9 +249,7 @@ public class CallRecorder implements CallList.Listener {
           if (activePhoneNumber != null) {
             finishRecording();
           }
-          if (isCallRecordAutostart()) {
-            startRecording(activeCall.getNumber(), activeCall.getCreationTimeMillis());
-          }
+          maybeAutostartRecording(activeCall);
         }
       } else {
         // the active call disappeared
@@ -261,6 +260,7 @@ public class CallRecorder implements CallList.Listener {
             // The call associated with the active recording has been placed
             // on hold, so stop the recording.
             finishRecording();
+            autostartedCallId = null;
           }
         }
       }
@@ -371,6 +371,15 @@ public class CallRecorder implements CallList.Listener {
     } finally {
         parser.close();
     }
+  }
+
+  private void maybeAutostartRecording(DialerCall call) {
+    // Autostart once per call so a manual stop is respected
+    if (TextUtils.equals(call.getId(), autostartedCallId) || !isCallRecordAutostart()) {
+      return;
+    }
+    autostartedCallId = call.getId();
+    startRecording(call.getNumber(), call.getCreationTimeMillis());
   }
 
   private boolean isCallRecordAutostart() {
