@@ -75,8 +75,10 @@ public class AccelerometerListener {
             }
           }
           break;
-          case FACE_UP_CHANGED:
-              listener.onDeviceFlipped(msg.arg1 == 0);
+        case FACE_UP_CHANGED:
+          if (listener != null) {
+            listener.onDeviceFlipped(msg.arg1 == 0);
+          }
           break;
       }
     }
@@ -138,6 +140,7 @@ public class AccelerometerListener {
       } else {
         sensorManager.unregisterListener(sensorListener);
         handler.removeMessages(ORIENTATION_CHANGED);
+        handler.removeMessages(FACE_UP_CHANGED);
       }
     }
   }
